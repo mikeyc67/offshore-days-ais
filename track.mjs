@@ -61,6 +61,41 @@ function minutesFromUkMidnight(iso) {
   return Math.min(m, 1440 - m);
 }
 
+// ---- coverage check (manual runs with "coverage" ticked): how many ships aisstream hears in a few areas ----
+const AREAS = [
+  { name: 'Burra Firth / north Unst', box: [[60.70, -1.05], [60.88, -0.70]] },
+  { name: 'Shetland (all)', box: [[59.80, -2.20], [60.90, -0.60]] },
+  { name: 'Lerwick', box: [[60.10, -1.25], [60.20, -1.05]] },
+  { name: 'Aberdeen (for comparison)', box: [[57.05, -2.20], [57.25, -1.90]] },
+];
+const inBox = (lat, lon, [[a1, o1], [a2, o2]]) =>
+  lat >= Math.min(a1, a2) && lat <= Math.max(a1, a2) && lon >= Math.min(o1, o2) && lon <= Math.max(o1, o2);
+function coverageCheck(ms) {
+  return new Promise(resolve => {
+    const ships = AREAS.map(() => new Set());
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch {} resolve(ships); };
+    const timer = setTimeout(finish, ms);
+    const ws = new WebSocket('wss://stream.aisstream.io/v0/stream');
+    ws.onopen = () => ws.send(JSON.stringify({
+      APIKey: KEY,
+      BoundingBoxes: AREAS.map(a => a.box),
+      FilterMessageTypes: ['PositionReport', 'StandardClassBPositionReport'],
+    }));
+    ws.onmessage = async ev => {
+      try {
+        const m = JSON.parse(typeof ev.data === 'string' ? ev.data : await new Response(ev.data).text());
+        if (m.error) { console.error('Coverage check refused:', m.error); return finish(); }
+        const lat = m.MetaData?.latitude, lon = m.MetaData?.longitude, id = String(m.MetaData?.MMSI ?? '');
+        if (typeof lat !== 'number' || typeof lon !== 'number' || !id) return;
+        AREAS.forEach((a, i) => { if (inBox(lat, lon, a.box)) ships[i].add(id); });
+      } catch {}
+    };
+    ws.onerror = () => {};
+    ws.onclose = finish;
+  });
+}
+
 // ---- listen to aisstream for these MMSIs until each has reported a position, or time runs out ----
 const seen = new Set();   // message types received, for the log
 let refused = '';          // aisstream's reason, if it turned the connection down
@@ -194,4 +229,9 @@ for (const { user, vessels } of fleets) {
   }
 }
 if (problem) console.error(problem);
+if (process.env.COVERAGE_CHECK === 'true') {
+  console.log('Coverage check: listening 90s for any ships in each area…');
+  const heard = await coverageCheck(90 * 1000);
+  AREAS.forEach((a, i) => console.log(`  ${a.name}: ${heard[i].size} ship(s) heard`));
+}
 process.exit(0);
