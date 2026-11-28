@@ -2,8 +2,13 @@ name: AIS tracker
 
 on:
   schedule:
-      - cron: '7 * * * *'   # every hour at 7 minutes past  
+    - cron: '7 * * * *'   # every hour, at 7 minutes past (the top of the hour is GitHub's busiest time)
   workflow_dispatch:       # adds a "Run workflow" button for testing
+    inputs:
+      coverage:
+        description: 'Also check how many ships aisstream hears in Shetland (adds 90 seconds)'
+        type: boolean
+        default: false
 
 jobs:
   track:
@@ -19,3 +24,4 @@ jobs:
         env:
           AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          COVERAGE_CHECK: ${{ inputs.coverage }}
